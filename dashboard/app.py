@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import io
 import hashlib
+import os
 import sys
 from datetime import datetime, timedelta, timezone
+from html import escape
 from pathlib import Path
 
 import pandas as pd
@@ -40,11 +42,20 @@ from src import utils, ingesta  # noqa: E402
 # CONFIGURACION DE LA PAGINA
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="Cosnova | Planeación",
+    page_title="Prebel | Dashboard analítico",
     page_icon="💄",
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+SUBTITULO_MARCA = os.environ.get("COSNOVA_SUBTITULO", "").strip()
+NAVEGACION = {
+    "Inicio": ":material/home: Inicio",
+    "Analisis de Ventas": ":material/bar_chart: Ventas",
+    "Clusters": ":material/layers: Clústeres",
+    "Recomendacion de Compra": ":material/shopping_cart: Compra",
+    "Lanzamientos": ":material/rocket_launch: Lanzamientos",
+}
 
 # Paleta consistente con las figuras del proyecto
 COLORES_CANAL = {"Exito": "#F2C14E", "Farmatodo": "#3E7CB1", "Prosalon": "#8B5FBF"}
@@ -116,7 +127,7 @@ def formato_miles(valor) -> str:
 
 
 def pagina_inicio(clusters: pd.DataFrame, perfiles: pd.DataFrame, metricas: pd.DataFrame):
-    st.title("💄 Modelo de Clustering de Productos Cosnova")
+    st.title("Modelo de clústeres de productos Cosnova")
     st.caption("ESSENCE y CATRICE | Planeacion de compra semestral por canal de distribucion")
 
     meses = [m for m in cfg.MESES if m in clusters.columns]
@@ -213,23 +224,62 @@ que agrupar.
 # ---------------------------------------------------------------------------
 
 
-def pagina_ventas(clusters: pd.DataFrame):
-    st.title("📈 Analisis de Ventas")
-    st.caption("Evolucion del historico de 30 meses (enero 2024 - junio 2026)")
+def filtro_desplegable(etiqueta, opciones, clave):
+    """Muestra las opciones como casillas y resume la selección al cerrar."""
+    claves = [f"{clave}_{opcion}" for opcion in opciones]
+    seleccionadas = [
+        opcion for opcion, key in zip(opciones, claves)
+        if st.session_state.setdefault(key, True)
+    ]
+    if len(seleccionadas) == 1:
+        resumen = seleccionadas[0]
+    else:
+        resumen = f"{len(seleccionadas)} de {len(opciones)}"
 
+    def marcar_todas(marcada):
+        st.session_state.update(dict.fromkeys(claves, marcada))
+
+    with st.popover(f"{etiqueta} · {resumen}", key=clave, width="stretch"):
+        todas, ninguna = st.columns(2)
+        todas.button("Seleccionar todo", key=f"{clave}_todo",
+                     on_click=marcar_todas, args=(True,), width="stretch")
+        ninguna.button("Limpiar", key=f"{clave}_limpiar",
+                       on_click=marcar_todas, args=(False,), width="stretch")
+        for opcion, key in zip(opciones, claves):
+            st.checkbox(opcion, key=key)
+
+    return seleccionadas
+
+
+def pagina_ventas(clusters: pd.DataFrame):
     meses = [m for m in cfg.MESES if m in clusters.columns]
+    with st.container(key="encabezado_ventas"):
+        titulo, corte = st.columns([4, 1], vertical_alignment="center")
+        titulo.title("Análisis de ventas")
+        if meses:
+            mes, anio = meses[-1].split("-")
+            corte.caption(f"Corte · {mes} 20{anio}")
+    st.caption(f"Evolución del histórico de ventas · {len(meses)} meses")
 
     # --- Filtros -----------------------------------------------------------
-    with st.sidebar:
-        st.subheader("Filtros")
-        canales = st.multiselect("Canal", sorted(clusters["Canal"].unique()),
-                                 default=sorted(clusters["Canal"].unique()))
-        marcas = st.multiselect("Marca", sorted(clusters["Marca"].unique()),
-                                default=sorted(clusters["Marca"].unique()))
-        subcategorias = st.multiselect(
-            "Subcategoria", sorted(clusters["Subcategoria"].unique()),
-            default=sorted(clusters["Subcategoria"].unique()))
-        solo_con_venta = st.checkbox("Solo productos con venta", value=True)
+    with st.container(key="filtros_ventas"):
+        col_marca, col_canal, col_subcategoria, col_venta = st.columns(
+            [1, 1, 1, 0.72], vertical_alignment="center"
+        )
+        with col_marca:
+            marcas = filtro_desplegable(
+                "Marca", sorted(clusters["Marca"].unique()), "filtro_ventas_marca"
+            )
+        with col_canal:
+            canales = filtro_desplegable(
+                "Canal", sorted(clusters["Canal"].unique()), "filtro_ventas_canal"
+            )
+        with col_subcategoria:
+            subcategorias = filtro_desplegable(
+                "Subcategoría", sorted(clusters["Subcategoria"].unique()),
+                "filtro_ventas_subcategoria",
+            )
+        solo_con_venta = col_venta.checkbox("Solo productos con venta", value=True)
 
     datos = clusters[
         clusters["Canal"].isin(canales)
@@ -249,10 +299,14 @@ def pagina_ventas(clusters: pd.DataFrame):
     col3.metric("Ingreso estimado", f"$ {formato_miles(datos['ingreso_estimado'].sum())}")
     col4.metric("Cobertura promedio", f"{datos['cobertura_meses'].mean():.1f}%")
 
-    st.divider()
+    col_a, col_b = st.columns([2, 1])
+    evolucion_canal = col_a.container(border=True, key="evolucion_canal")
+    acumulado_semestre = col_b.container(border=True, key="acumulado_semestre")
+    productos = st.container(border=True, key="productos_ventas")
+    mensual = st.container(border=True, key="evolucion_mensual")
 
     # --- Evolucion mensual -------------------------------------------------
-    st.subheader("Evolucion mensual de unidades")
+    mensual.subheader("Evolución mensual de unidades")
     serie = datos[meses].sum().reset_index()
     serie.columns = ["Mes", "Unidades"]
     fig = px.line(serie, x="Mes", y="Unidades", markers=True)
@@ -268,13 +322,11 @@ def pagina_ventas(clusters: pd.DataFrame):
             fig.add_vline(x=posicion + 0.5, line_dash="dot", line_color="gray",
                           annotation_text=semestre, annotation_font_size=10)
     fig.update_layout(height=420, xaxis_title="", yaxis_title="Unidades")
-    st.plotly_chart(fig, width="stretch")
+    mensual.plotly_chart(fig, width="stretch")
 
     # --- Evolucion por canal ----------------------------------------------
-    col_a, col_b = st.columns(2)
-
-    with col_a:
-        st.subheader("Evolucion por canal")
+    with evolucion_canal:
+        st.subheader("Evolución por canal")
         por_canal = datos.groupby("Canal")[meses].sum().T.reset_index()
         por_canal = por_canal.melt(id_vars="index", var_name="Canal",
                                   value_name="Unidades").rename(columns={"index": "Mes"})
@@ -283,7 +335,7 @@ def pagina_ventas(clusters: pd.DataFrame):
         fig.update_layout(height=380, xaxis_title="")
         st.plotly_chart(fig, width="stretch")
 
-    with col_b:
+    with acumulado_semestre:
         st.subheader("Unidades por semestre")
         cols_sem = [f"unidades_{s}" for s in cfg.SEMESTRES if f"unidades_{s}" in datos.columns]
         por_semestre = datos[cols_sem].sum().reset_index()
@@ -294,15 +346,13 @@ def pagina_ventas(clusters: pd.DataFrame):
         fig.update_layout(height=380, showlegend=False, coloraxis_showscale=False)
         st.plotly_chart(fig, width="stretch")
 
-    st.divider()
-
     # --- Top productos -----------------------------------------------------
-    st.subheader("Top 20 productos por unidades vendidas")
+    productos.subheader("Top 20 productos por unidades vendidas")
     top = datos.nlargest(20, "total_unidades")[
         ["Descripcion", "Marca", "Canal", "Subcategoria", "Grupo",
          "total_unidades", "cobertura_meses", "tendencia", "Nombre_Cluster"]
     ]
-    st.dataframe(top, width="stretch", hide_index=True)
+    productos.dataframe(top, width="stretch", hide_index=True)
 
 
 # ---------------------------------------------------------------------------
@@ -311,7 +361,7 @@ def pagina_ventas(clusters: pd.DataFrame):
 
 
 def pagina_clusters(clusters: pd.DataFrame, perfiles: pd.DataFrame):
-    st.title("🎯 Clusters de Productos")
+    st.title("Clústeres de productos")
     st.caption("Proyeccion PCA y perfil de cada segmento de comportamiento")
 
     with st.sidebar:
@@ -432,7 +482,7 @@ def pagina_clusters(clusters: pd.DataFrame, perfiles: pd.DataFrame):
 
 
 def pagina_recomendacion(clusters: pd.DataFrame):
-    st.title("🛒 Recomendacion de Compra")
+    st.title("Recomendación de compra")
     st.caption(f"Proyeccion sugerida para {cfg.SEMESTRE_OBJETIVO} por producto y canal")
 
     with st.sidebar:
@@ -548,7 +598,7 @@ pequena no dispare la recomendacion.
 
 
 def pagina_lanzamiento(clusters: pd.DataFrame):
-    st.title("🚀 Sugerido para Productos Nuevos")
+    st.title("Sugerido para productos nuevos")
     st.caption("Estima unidades a pedir para productos sin historial, "
                "a partir de sus atributos")
 
@@ -1121,26 +1171,33 @@ el mes de lanzamiento, la marca y luego grupo, tipo y tono.
 
 
 def main():
+    st.html(Path(__file__).with_name("estilos.css"))
     version = cfg.ARCHIVO_CLUSTERS.stat().st_mtime_ns if cfg.ARCHIVO_CLUSTERS.exists() else None
     clusters, perfiles, metricas = cargar_datos(version)
     if clusters is not None:
         cfg.actualizar_calendario(ingesta.detectar_meses(clusters))
 
+    with st.sidebar:
+        subtitulo = (
+            f'<div class="prebel-subtitulo">{escape(SUBTITULO_MARCA)}</div>'
+            if SUBTITULO_MARCA else ""
+        )
+        st.html(f'<div class="prebel-marca">Prebel{subtitulo}</div>')
+        pagina = st.radio(
+            "Navegación",
+            list(NAVEGACION),
+            format_func=NAVEGACION.__getitem__,
+            key="navegacion",
+            label_visibility="collapsed",
+            width="stretch",
+        )
+        st.divider()
+
     if clusters is None:
-        st.title("Planeación Cosnova")
+        st.title("Dashboard analítico")
         st.info("Los datos aún no están preparados. Solicita la actualización "
                 "al responsable de la información.")
         return
-
-    with st.sidebar:
-        st.title("Planeación Cosnova")
-        pagina = st.radio(
-            "Navegacion",
-            ["Inicio", "Analisis de Ventas", "Clusters", "Recomendacion de Compra",
-             "Lanzamientos"],
-            label_visibility="collapsed",
-        )
-        st.divider()
 
     if pagina == "Inicio":
         pagina_inicio(clusters, perfiles, metricas)

@@ -8,11 +8,14 @@ REM ===========================================================================
 chcp 65001 >nul
 cd /d "%~dp0"
 
-title Planeacion Cosnova - NO CERRAR mientras uses la aplicacion
+title PREBEL - Dashboard Analitico
+
+REM Quita REM y escribe la frase cuando se defina el subtitulo.
+REM set "COSNOVA_SUBTITULO=Texto del subtitulo"
 
 echo.
 echo  ============================================================
-echo    PLANEACION COSNOVA
+echo    PREBEL - DASHBOARD ANALITICO
 echo  ============================================================
 echo.
 

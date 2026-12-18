@@ -10,13 +10,23 @@ gatherUsageStats = false
 maxUploadSize = 50
 
 [theme]
-# Paleta alineada con las figuras del proyecto, para que la app y los
-# reportes se vean como una sola cosa.
-primaryColor = "#3E7CB1"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F3F6FA"
-textColor = "#1F2933"
+# Paleta de la interfaz Prebel.
+base = "light"
+primaryColor = "#256EA5"
+backgroundColor = "#F5F8FD"
+secondaryBackgroundColor = "#EAF1F9"
+textColor = "#0D1E36"
+borderColor = "#B8CBE1"
+dataframeHeaderBackgroundColor = "#E2EDF9"
+baseRadius = "0.5rem"
 font = "sans serif"
+
+[theme.sidebar]
+backgroundColor = "#102C46"
+secondaryBackgroundColor = "#1D405F"
+textColor = "#F4F8FD"
+primaryColor = "#9FD3F6"
+borderColor = "#527596"
 
 # NOTA: no se oculta el detalle de errores (client.showErrorDetails). La app ya
 # atrapa los fallos esperables (archivo invalido, columnas faltantes, Excel

@@ -1,0 +1,154 @@
+.stApp {
+    background: linear-gradient(135deg, #f8faff 0%, #edf3fb 70%, #f5f8fd 100%);
+}
+
+[data-testid="stHeader"] {
+    background: transparent;
+}
+
+[data-testid="stAppDeployButton"] {
+    display: none;
+}
+
+[data-testid="stMainBlockContainer"] {
+    padding: 3rem clamp(1rem, 2.3vw, 2.5rem) 2.5rem;
+}
+
+[data-testid="stMain"] h1 {
+    font-size: clamp(2rem, 3.1vw, 3rem);
+    font-weight: 750;
+    letter-spacing: -0.035em;
+}
+
+[data-testid="stMain"] h2,
+[data-testid="stMain"] h3 {
+    letter-spacing: -0.02em;
+}
+
+[data-testid="stSidebar"] {
+    background: linear-gradient(155deg, #102c46, #0c243a);
+    border-right: 1px solid #254764;
+}
+
+[data-testid="stSidebarContent"] [data-testid="stSidebarUserContent"] {
+    padding-inline: 0.85rem;
+}
+
+[data-testid="stSidebarHeader"] {
+    min-height: 2rem;
+    padding-block: 0.35rem;
+}
+
+.prebel-marca {
+    color: #f8fbff;
+    font: 700 2.85rem/1 Georgia, "Times New Roman", serif;
+    letter-spacing: -0.055em;
+    padding: 0.15rem 1rem 1rem;
+}
+
+.prebel-subtitulo {
+    font: 600 1rem/1.35 "Segoe UI", system-ui, sans-serif;
+    letter-spacing: normal;
+    margin-top: 0.65rem;
+    overflow-wrap: anywhere;
+}
+
+.st-key-navegacion [role="radiogroup"] {
+    align-items: stretch;
+    gap: 0.3rem;
+    width: 100%;
+}
+
+.st-key-navegacion label[data-testid="stRadioOption"] {
+    align-self: stretch;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 3.1rem;
+    margin: 0;
+    padding: 0.7rem 1rem;
+    border-radius: 0.55rem;
+    color: #f4f8fd;
+}
+
+/* Oculta el indicador gráfico y conserva el input accesible de Streamlit. */
+.st-key-navegacion [data-testid="stRadioOption"] > div > div:first-child:not([data-testid]) {
+    display: none;
+}
+
+.st-key-navegacion label [data-testid="stMarkdownContainer"] p {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    font-size: 1.05rem;
+}
+
+.st-key-navegacion label [role="img"] {
+    font-size: 1.25rem;
+}
+
+.st-key-navegacion label:hover {
+    background: #214969;
+}
+
+.st-key-navegacion label:has(input:checked) {
+    background: #276c9e;
+    font-weight: 650;
+}
+
+.st-key-navegacion label:has(input:focus-visible) {
+    outline: 2px solid #b8e2ff;
+    outline-offset: -2px;
+}
+
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+    color: #c1d4e6;
+}
+
+.st-key-encabezado_ventas [data-testid="stCaptionContainer"] p {
+    color: #284665;
+    font-weight: 600;
+    text-align: right;
+}
+
+.st-key-filtros_ventas [data-testid="stPopoverButton"] {
+    background: #fcfdff;
+    border-color: #a9bed7;
+    justify-content: space-between;
+}
+
+[data-testid="stMain"] [data-testid="stMetric"] {
+    height: 100%;
+    padding: 0.85rem 1rem;
+    border: 1px solid #c1d2e5;
+    border-radius: 0.55rem;
+    background: #f9fbff;
+}
+
+[data-testid="stMain"] [data-testid="stMetricValue"] {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+[data-testid="stMain"] [data-testid="stMetricValue"] > div {
+    font-size: clamp(1.15rem, 1.85vw, 1.7rem);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+}
+
+:is(.st-key-evolucion_canal, .st-key-acumulado_semestre,
+    .st-key-evolucion_mensual, .st-key-productos_ventas) {
+    border-color: #b8cbe1;
+    background: #fafcff;
+}
+
+@media (max-width: 640px) {
+    [data-testid="stMainBlockContainer"] {
+        padding-inline: 1rem;
+    }
+
+    .st-key-encabezado_ventas [data-testid="stCaptionContainer"] p {
+        text-align: left;
+    }
+}
