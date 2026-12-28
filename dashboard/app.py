@@ -6,20 +6,21 @@ Ejecutar desde la raiz del proyecto:
     streamlit run dashboard/app.py
 
 Paginas:
-    Inicio                 KPIs generales del modelo
+    Inicio                 guía para planear lanzamientos e indicadores del portafolio
     Analisis de Ventas     evolucion mensual con filtros por canal/marca/subcategoria
     Clusters               scatter PCA interactivo y perfil del cluster elegido
-    Recomendacion de Compra tabla filtrable y exportable a Excel
+    Lanzamientos           estimacion y simulacion para productos nuevos
 
 Consulta los resultados generados por el proceso externo de actualización.
 """
 
 from __future__ import annotations
 
-import io
 import hashlib
+import io
 import os
 import sys
+from base64 import b64encode
 from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
@@ -53,7 +54,6 @@ NAVEGACION = {
     "Inicio": ":material/home: Inicio",
     "Analisis de Ventas": ":material/bar_chart: Ventas",
     "Clusters": ":material/layers: Clústeres",
-    "Recomendacion de Compra": ":material/shopping_cart: Compra",
     "Lanzamientos": ":material/rocket_launch: Lanzamientos",
 }
 
@@ -65,6 +65,10 @@ COLORES_PRIORIDAD = {
     "Baja": "#CD5C5C",
     "Sin Movimiento": "#9E9E9E",
 }
+COLORES_CLUSTER = (
+    "#17629B", "#B64131", "#007D78", "#7755A1", "#AB6400", "#21753A",
+    "#A63D72", "#4B5DB5", "#715234", "#366B80", "#8F4D20", "#58692B",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -126,97 +130,85 @@ def formato_miles(valor) -> str:
 # ---------------------------------------------------------------------------
 
 
-def pagina_inicio(clusters: pd.DataFrame, perfiles: pd.DataFrame, metricas: pd.DataFrame):
-    st.title("Modelo de clústeres de productos Cosnova")
-    st.caption("ESSENCE y CATRICE | Planeacion de compra semestral por canal de distribucion")
-
-    meses = [m for m in cfg.MESES if m in clusters.columns]
-    n_clusters_reales = clusters.loc[clusters["Cluster"] != cfg.CLUSTER_SIN_MOVIMIENTO,
-                                    "Cluster"].nunique()
-    pct_alta = 100 * (clusters["Prioridad_Compra"] == "Alta").mean()
-
-    # --- KPIs principales -------------------------------------------------
-    col1, col2, col3, col4, col5 = st.columns(5)
-    col1.metric("Registros producto x canal", formato_miles(len(clusters)))
-    col2.metric("Productos unicos", formato_miles(clusters["Material"].nunique()))
-    col3.metric("Clusters encontrados", n_clusters_reales,
-                help="Sin contar el grupo reservado 'Sin Movimiento'")
-    col4.metric("Unidades vendidas (30 meses)",
-                formato_miles(clusters[meses].to_numpy().sum()))
-    col5.metric("% Prioridad Alta", f"{pct_alta:.1f}%")
-
-    st.divider()
-
-    col_izq, col_der = st.columns([1.3, 1])
-
-    with col_izq:
-        st.subheader("Distribucion de registros por cluster")
-        conteo = (clusters.groupby(["Cluster", "Nombre_Cluster"])
-                          .size().reset_index(name="Registros")
-                          .sort_values("Cluster"))
-        fig = px.bar(conteo, x="Registros", y="Nombre_Cluster", orientation="h",
-                     color="Nombre_Cluster", text="Registros")
-        fig.update_layout(showlegend=False, height=420,
-                          yaxis_title="", xaxis_title="Registros")
-        st.plotly_chart(fig, width="stretch")
-
-    with col_der:
-        st.subheader("Prioridad de compra")
-        prioridad = clusters["Prioridad_Compra"].value_counts().reset_index()
-        prioridad.columns = ["Prioridad", "Registros"]
-        fig = px.pie(prioridad, names="Prioridad", values="Registros", hole=0.45,
-                     color="Prioridad", color_discrete_map=COLORES_PRIORIDAD)
-        fig.update_layout(height=420)
-        st.plotly_chart(fig, width="stretch")
-
-    st.divider()
-
-    col_a, col_b = st.columns(2)
-
-    with col_a:
-        st.subheader("Participacion por canal")
-        por_canal = (clusters.groupby("Canal")[meses].sum().sum(axis=1)
-                             .reset_index(name="Unidades"))
-        fig = px.bar(por_canal, x="Canal", y="Unidades", color="Canal",
-                     color_discrete_map=COLORES_CANAL, text="Unidades")
-        fig.update_layout(showlegend=False, height=340)
-        st.plotly_chart(fig, width="stretch")
-
-    with col_b:
-        st.subheader("Comparacion de algoritmos")
-        if metricas is not None:
-            st.dataframe(metricas, width="stretch", hide_index=True)
-            mejor = metricas.loc[metricas["silhouette"].idxmax(), "modelo"]
-            st.success(
-                f"Modelo seleccionado: **{mejor}**. Se elige por mayor Silhouette "
-                "entre los modelos que clasifican a todos los productos."
-            )
-        else:
-            st.info("Ejecuta el pipeline para ver la comparacion de modelos.")
-
-    with st.expander("Como leer este modelo"):
-        st.markdown(
-            """
-Cada fila del modelo es un **producto en un canal**: el mismo SKU en Exito y en
-Farmatodo son dos registros distintos, porque su rotacion y su estacionalidad
-tambien lo son.
-
-**Que hace cada cluster.** Los productos se agrupan por como se venden
-(volumen, continuidad, tendencia, estacionalidad y variabilidad), no por lo que
-son. Eso permite aplicar una misma politica de compra a todo el grupo.
-
-**Prioridad de compra**
-- **Alta**: cobertura mayor a 70% y tendencia positiva. Asegurar abastecimiento.
-- **Media**: cobertura intermedia o tendencia estable. Compra normal.
-- **Baja**: cobertura menor a 40% o caida fuerte. Revisar antes de recomprar.
-- **Sin Movimiento**: sin una sola unidad en 30 meses. La cantidad la define el
-  area comercial, no el historico.
-
-**Productos sin historial.** Los que nunca vendieron quedan fuera del
-clustering (cluster -1): todas sus variables son cero y no hay comportamiento
-que agrupar.
-            """
+def pagina_inicio():
+    with st.container(key="inicio"):
+        foto = Path(__file__).with_name("inicio-lanzamientos.webp").read_bytes()
+        foto_base64 = b64encode(foto).decode("ascii")
+        st.html(
+            f'<style>.st-key-inicio_portada {{'
+            f'--inicio-foto: url("data:image/webp;base64,{foto_base64}");'
+            '}</style>'
         )
+        with st.container(key="inicio_portada"):
+            with st.container(key="inicio_presentacion"):
+                st.title("¿Cuántas unidades necesito para lanzar?", anchor=False)
+                st.markdown(
+                    "Estima la demanda por canal a partir de lanzamientos similares "
+                    "y ajusta el plan a tu calendario comercial."
+                )
+                st.button(
+                    "Ir a Lanzamientos",
+                    key="inicio_ir_lanzamientos",
+                    type="primary",
+                    icon=":material/arrow_forward:",
+                    icon_position="right",
+                    on_click=st.session_state.update,
+                    kwargs={"navegacion": "Lanzamientos"},
+                )
+
+        with st.container(key="inicio_pasos"):
+            st.header("Cómo funciona", anchor=False)
+            pasos = (
+                ("inventory_2", "Ingresa tu producto",
+                 "Indica la marca, la categoría y el canal."),
+                ("bar_chart", "Consulta el sugerido",
+                 "Revisa las unidades previstas a 6 o 12 meses."),
+                ("calendar_month", "Ajusta el plan",
+                 "Ajusta la estacionalidad y simula promociones por mes."),
+            )
+            for columna, (icono, titulo, descripcion) in zip(
+                st.columns(len(pasos), border=True), pasos
+            ):
+                columna.markdown(f":material/{icono}: **{titulo}**\n\n{descripcion}")
+
+        with st.container(key="inicio_ejemplo"):
+            contexto, control = st.columns([1.6, 1], vertical_alignment="center")
+            with contexto:
+                st.header("Ejemplo ilustrativo", anchor=False)
+                st.markdown("Brillo labial · Farmatodo · 6 meses")
+            unidades_base = 840
+            with control:
+                ajuste = st.number_input(
+                    "Ajuste promocional (%)",
+                    min_value=-100.0,
+                    value=4.3,
+                    step=0.1,
+                    format="%.1f",
+                    key="inicio_ajuste_promocional",
+                    help=f"Aplica el porcentaje al total ilustrativo de {unidades_base} unidades.",
+                )
+            unidades_ajustadas = round(unidades_base * (1 + ajuste / 100))
+            diferencia = unidades_ajustadas - unidades_base
+            signo = "+" if diferencia > 0 else "−" if diferencia < 0 else ""
+            st.html(
+                f"""
+                <dl class="inicio-resultados">
+                    <div>
+                        <dt>Estimación base</dt>
+                        <dd>{formato_miles(unidades_base)} und</dd>
+                    </div>
+                    <div>
+                        <dt>Con ajuste promocional</dt>
+                        <dd aria-live="polite">
+                            {formato_miles(unidades_ajustadas)} und
+                            <span class="inicio-diferencia" data-signo="{signo}">
+                                {signo}{formato_miles(abs(diferencia))} und
+                            </span>
+                        </dd>
+                    </div>
+                </dl>
+                """
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -224,14 +216,14 @@ que agrupar.
 # ---------------------------------------------------------------------------
 
 
-def filtro_desplegable(etiqueta, opciones, clave):
+def filtro_desplegable(etiqueta, opciones, clave, *, mostrar_nombre_unico=True):
     """Muestra las opciones como casillas y resume la selección al cerrar."""
     claves = [f"{clave}_{opcion}" for opcion in opciones]
     seleccionadas = [
         opcion for opcion, key in zip(opciones, claves)
         if st.session_state.setdefault(key, True)
     ]
-    if len(seleccionadas) == 1:
+    if mostrar_nombre_unico and len(seleccionadas) == 1:
         resumen = seleccionadas[0]
     else:
         resumen = f"{len(seleccionadas)} de {len(opciones)}"
@@ -251,15 +243,45 @@ def filtro_desplegable(etiqueta, opciones, clave):
     return seleccionadas
 
 
+def _etiqueta_mes_ventas(etiqueta: str) -> str:
+    mes, anio = etiqueta.split("-")
+    return f"{mes} 20{anio}"
+
+
+def _periodo_ventas(meses: list[str]) -> list[str]:
+    horizontes = {"Todo el histórico": len(meses)}
+    horizontes.update({
+        f"Últimos {cantidad} meses": cantidad for cantidad in (3, 6, 12)
+        if cantidad < len(meses)
+    })
+    periodo, inicio, fin = st.columns([1.3, 1, 1])
+    horizonte = periodo.selectbox(
+        "Período de ventas", [*horizontes, "Personalizado"], key="ventas_horizonte",
+    )
+    if horizonte == "Personalizado":
+        desde = inicio.selectbox(
+            "Desde", meses, format_func=_etiqueta_mes_ventas, key="ventas_desde",
+        )
+        meses_desde = meses[meses.index(desde):]
+        hasta = fin.selectbox(
+            "Hasta", meses_desde, index=len(meses_desde) - 1,
+            format_func=_etiqueta_mes_ventas, key="ventas_hasta",
+        )
+        return meses_desde[:meses_desde.index(hasta) + 1]
+    return meses[-horizontes[horizonte]:]
+
+
 def pagina_ventas(clusters: pd.DataFrame):
     meses = [m for m in cfg.MESES if m in clusters.columns]
     with st.container(key="encabezado_ventas"):
         titulo, corte = st.columns([4, 1], vertical_alignment="center")
-        titulo.title("Análisis de ventas")
+        titulo.title("Analítica de ventas")
         if meses:
-            mes, anio = meses[-1].split("-")
-            corte.caption(f"Corte · {mes} 20{anio}")
-    st.caption(f"Evolución del histórico de ventas · {len(meses)} meses")
+            corte.caption(f"Último mes disponible · {_etiqueta_mes_ventas(meses[-1])}")
+    if not meses:
+        st.info("El archivo de ventas todavía no incluye meses de histórico.")
+        return
+    st.caption(f"Histórico disponible · {len(meses)} meses")
 
     # --- Filtros -----------------------------------------------------------
     with st.container(key="filtros_ventas"):
@@ -281,44 +303,56 @@ def pagina_ventas(clusters: pd.DataFrame):
             )
         solo_con_venta = col_venta.checkbox("Solo productos con venta", value=True)
 
-    datos = clusters[
+    meses_periodo = _periodo_ventas(meses)
+    rango = _etiqueta_mes_ventas(meses_periodo[0])
+    if len(meses_periodo) > 1:
+        rango += f" a {_etiqueta_mes_ventas(meses_periodo[-1])}"
+    st.caption(f"Período seleccionado · {rango}")
+
+    datos = clusters.loc[
         clusters["Canal"].isin(canales)
         & clusters["Marca"].isin(marcas)
         & clusters["Subcategoria"].isin(subcategorias)
-    ]
+    ].copy()
+    datos["unidades_periodo"] = datos[meses_periodo].sum(axis=1)
     if solo_con_venta:
-        datos = datos[datos["total_unidades"] > 0]
+        datos = datos.loc[datos["unidades_periodo"] > 0].copy()
 
-    if datos.empty:
-        st.warning("Ningun registro cumple los filtros seleccionados.")
-        return
-
+    datos["cobertura_periodo"] = (datos[meses_periodo].gt(0).mean(axis=1) * 100).round(2)
+    cobertura = datos["cobertura_periodo"].mean()
+    ingreso = (datos["unidades_periodo"] * datos["PVP"]).round(2).sum()
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Registros", formato_miles(len(datos)))
-    col2.metric("Unidades", formato_miles(datos[meses].to_numpy().sum()))
-    col3.metric("Ingreso estimado", f"$ {formato_miles(datos['ingreso_estimado'].sum())}")
-    col4.metric("Cobertura promedio", f"{datos['cobertura_meses'].mean():.1f}%")
+    col2.metric("Unidades", formato_miles(datos["unidades_periodo"].sum()))
+    col3.metric("Ingreso estimado", f"$ {formato_miles(ingreso)}")
+    col4.metric("Cobertura promedio", f"{cobertura:.1f}%" if pd.notna(cobertura) else "—",
+                help="Porcentaje promedio de meses con venta en el período seleccionado.")
+
+    if datos.empty:
+        st.info("No hay registros para el período y los filtros seleccionados.")
+        return
 
     col_a, col_b = st.columns([2, 1])
     evolucion_canal = col_a.container(border=True, key="evolucion_canal")
     acumulado_semestre = col_b.container(border=True, key="acumulado_semestre")
-    productos = st.container(border=True, key="productos_ventas")
+    productos = st.container(key="productos_ventas")
     mensual = st.container(border=True, key="evolucion_mensual")
 
     # --- Evolucion mensual -------------------------------------------------
     mensual.subheader("Evolución mensual de unidades")
-    serie = datos[meses].sum().reset_index()
-    serie.columns = ["Mes", "Unidades"]
+    unidades_por_mes = datos[meses_periodo].sum()
+    serie = unidades_por_mes.rename_axis("Mes").reset_index(name="Unidades")
     fig = px.line(serie, x="Mes", y="Unidades", markers=True)
     fig.update_traces(line_color="#3E7CB1", line_width=3)
 
     # Lineas verticales al cierre de cada semestre: marcan los ciclos de compra.
     # En un eje categorico hay que pasar la POSICION del mes, no su etiqueta:
     # plotly no sabe promediar strings y lanza TypeError si se le da el texto.
-    etiquetas = list(serie["Mes"])
-    for semestre, meses_sem in cfg.SEMESTRES.items():
-        if meses_sem[-1] in etiquetas:
-            posicion = etiquetas.index(meses_sem[-1])
+    semestres = cfg.construir_semestres(meses_periodo)
+    for semestre, meses_sem in semestres.items():
+        cierre = meses_sem[-1]
+        if cierre.startswith(("jun-", "dic-")) and cierre != meses_periodo[-1]:
+            posicion = meses_periodo.index(cierre)
             fig.add_vline(x=posicion + 0.5, line_dash="dot", line_color="gray",
                           annotation_text=semestre, annotation_font_size=10)
     fig.update_layout(height=420, xaxis_title="", yaxis_title="Unidades")
@@ -327,7 +361,7 @@ def pagina_ventas(clusters: pd.DataFrame):
     # --- Evolucion por canal ----------------------------------------------
     with evolucion_canal:
         st.subheader("Evolución por canal")
-        por_canal = datos.groupby("Canal")[meses].sum().T.reset_index()
+        por_canal = datos.groupby("Canal")[meses_periodo].sum().T.reset_index()
         por_canal = por_canal.melt(id_vars="index", var_name="Canal",
                                   value_name="Unidades").rename(columns={"index": "Mes"})
         fig = px.line(por_canal, x="Mes", y="Unidades", color="Canal",
@@ -337,22 +371,57 @@ def pagina_ventas(clusters: pd.DataFrame):
 
     with acumulado_semestre:
         st.subheader("Unidades por semestre")
-        cols_sem = [f"unidades_{s}" for s in cfg.SEMESTRES if f"unidades_{s}" in datos.columns]
-        por_semestre = datos[cols_sem].sum().reset_index()
-        por_semestre.columns = ["Semestre", "Unidades"]
-        por_semestre["Semestre"] = por_semestre["Semestre"].str.replace("unidades_", "")
+        por_semestre = []
+        for semestre, meses_sem in semestres.items():
+            etiqueta = semestre.replace("_", " ")
+            if len(meses_sem) < 6:
+                etiqueta += f"<br>{len(meses_sem)} de 6 meses"
+            por_semestre.append({
+                "Semestre": etiqueta,
+                "Unidades": unidades_por_mes[meses_sem].sum(),
+            })
+        por_semestre = pd.DataFrame(por_semestre)
         fig = px.bar(por_semestre, x="Semestre", y="Unidades", text="Unidades",
                      color="Unidades", color_continuous_scale="Blues")
         fig.update_layout(height=380, showlegend=False, coloraxis_showscale=False)
         st.plotly_chart(fig, width="stretch")
 
-    # --- Top productos -----------------------------------------------------
-    productos.subheader("Top 20 productos por unidades vendidas")
-    top = datos.nlargest(20, "total_unidades")[
-        ["Descripcion", "Marca", "Canal", "Subcategoria", "Grupo",
-         "total_unidades", "cobertura_meses", "tendencia", "Nombre_Cluster"]
+    # --- Top productos por cadena -----------------------------------------
+    completos = [meses_sem for meses_sem in semestres.values() if len(meses_sem) == 6]
+    columnas_top = [
+        "Descripcion", "unidades_periodo", "Marca", "Subcategoria", "Grupo",
+        "cobertura_periodo", "tendencia_periodo", "Nombre_Cluster", "Canal",
     ]
-    productos.dataframe(top, width="stretch", hide_index=True)
+    formato_top = {
+        "Descripcion": st.column_config.TextColumn("Descripción", width=175),
+        "Subcategoria": "Subcategoría",
+        "unidades_periodo": st.column_config.NumberColumn("Unidades", width=85, format="%d"),
+        "cobertura_periodo": st.column_config.NumberColumn("Cobertura (%)", format="%.1f"),
+        "tendencia_periodo": st.column_config.NumberColumn(
+            "Tendencia (und/mes)", format="%.1f",
+            help="Promedio mensual del último semestre completo menos el del primero, dentro del período.",
+        ),
+        "Nombre_Cluster": "Clúster del modelo",
+    }
+    with productos:
+        st.subheader("Top 20 productos por cadena")
+        if len(completos) < 2:
+            st.caption("La tendencia se muestra con al menos dos semestres completos en el período.")
+        for cuadro, canal in zip(st.columns(len(canales), border=True), canales):
+            cuadro.markdown(f"#### {'Éxito' if canal == 'Exito' else canal}")
+            top = datos.loc[datos["Canal"].eq(canal)].nlargest(20, "unidades_periodo").copy()
+            if top.empty:
+                cuadro.caption("Sin productos para el período y los filtros seleccionados.")
+                continue
+            top["tendencia_periodo"] = float("nan")
+            if len(completos) >= 2:
+                top["tendencia_periodo"] = (
+                    top[completos[-1]].mean(axis=1) - top[completos[0]].mean(axis=1)
+                ).round(4)
+            cuadro.dataframe(
+                top[columnas_top], width="stretch", hide_index=True, key=f"ventas_top_{canal}",
+                column_config=formato_top,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -360,67 +429,213 @@ def pagina_ventas(clusters: pd.DataFrame):
 # ---------------------------------------------------------------------------
 
 
-def pagina_clusters(clusters: pd.DataFrame, perfiles: pd.DataFrame):
-    st.title("Clústeres de productos")
-    st.caption("Proyeccion PCA y perfil de cada segmento de comportamiento")
+def figura_mapa_clusters(datos, colores, por_volumen, coincidencias, activo):
+    """Construye el mapa PCA y resalta los registros buscados o elegidos."""
+    puntos = datos.dropna(subset=["pca_1", "pca_2"]).copy()
+    # Plotly oculta marcadores de tamaño cero aunque se configure un mínimo.
+    puntos["_tamano"] = puntos["total_unidades"].clip(lower=1)
+    puntos["Clúster"] = puntos["Cluster"].map(
+        lambda numero: (
+            "Sin historial" if numero == cfg.CLUSTER_SIN_MOVIMIENTO
+            else f"Clúster {numero}"
+        )
+    )
+    fig = px.scatter(
+        puntos, x="pca_1", y="pca_2", color="Clúster", color_discrete_map=colores,
+        category_orders={"Clúster": list(colores)},
+        size="_tamano" if por_volumen else None,
+        size_max=24, render_mode="svg",
+        custom_data=["Material", "Canal"], hover_name="Descripcion",
+        labels={
+            "pca_1": "Componente principal 1", "pca_2": "Componente principal 2",
+            "cobertura_meses": "Meses con ventas (%)",
+            "promedio_mensual": "Unidades por mes con ventas",
+            "Nombre_Cluster": "Perfil", "total_unidades": "Unidades vendidas",
+            "Subcategoria": "Subcategoría", "tendencia": "Tendencia (und/mes)",
+            "Prioridad_Compra": "Prioridad de compra",
+        },
+        hover_data={
+            "pca_1": False, "pca_2": False, "_tamano": False,
+            "Material": True, "Canal": True, "Marca": True,
+            "Subcategoria": True, "Nombre_Cluster": True, "Clúster": False,
+            "total_unidades": ":,.0f", "cobertura_meses": ":.1f",
+            "promedio_mensual": ":,.1f", "tendencia": ":+.1f",
+            "Prioridad_Compra": True,
+        },
+    )
+    if por_volumen:
+        fig.update_traces(marker_sizemin=4)
+    else:
+        fig.update_traces(marker_size=7)
 
-    with st.sidebar:
+    for traza in fig.data:
+        traza.marker.opacity = [
+            0.86 if coincidencias is None or tuple(fila[:2]) in coincidencias else 0.16
+            for fila in traza.customdata
+        ]
+
+    if activo in puntos.index:
+        fila = puntos.loc[activo]
+        fig.add_scatter(
+            x=[fila["pca_1"]], y=[fila["pca_2"]], mode="markers",
+            marker=dict(symbol="circle-open", size=30 if por_volumen else 16,
+                        color="#102C46", line=dict(width=2)),
+            customdata=[list(activo)], showlegend=False, hoverinfo="skip",
+            name="Producto seleccionado",
+        )
+    fig.update_layout(
+        height=500, clickmode="event+select", margin=dict(l=8, r=12, t=12, b=12),
+        legend=dict(title=None, orientation="h", y=1.04, x=0, yanchor="bottom"),
+    )
+    return fig, puntos.index
+
+
+def pagina_clusters(clusters: pd.DataFrame, perfiles: pd.DataFrame, metricas: pd.DataFrame | None):
+    st.title("Clústeres de productos")
+    st.caption("Explora los grupos por comportamiento de ventas y consulta el detalle por producto y canal.")
+
+    if (
+        metricas is not None
+        and {"modelo", "silhouette", "pct_ruido"}.issubset(metricas.columns)
+        and metricas["silhouette"].notna().any()
+    ):
+        from src.clustering import seleccionar_mejor_modelo
+
+        modelo = seleccionar_mejor_modelo(metricas)
+        nombre, descripcion = {
+            "KMeans": ("K-means", "Asigna cada producto y canal al grupo con el perfil más parecido."),
+            "Jerarquico_Ward": ("Jerárquico de Ward", "Une progresivamente los grupos con perfiles más parecidos."),
+            "DBSCAN": ("DBSCAN", "Identifica grupos donde se concentran productos con perfiles parecidos."),
+        }.get(modelo, (modelo, "Agrupa productos con perfiles similares."))
+        with st.expander(f"Modelo de segmentación · {nombre}"):
+            st.write(
+                f"{descripcion} Para construir esos perfiles, el modelo combina el historial "
+                "de ventas con información como la marca y la subcategoría."
+            )
+    else:
+        st.caption("El nombre del modelo no está disponible en los resultados guardados.")
+
+    with st.sidebar, st.container(key="filtros_clusters"):
         st.subheader("Filtros")
         nombres = sorted(clusters["Nombre_Cluster"].unique())
-        seleccion = st.multiselect("Clusters a mostrar", nombres, default=nombres)
+        seleccion = filtro_desplegable(
+            "Clústeres", nombres, "filtro_clusters_nombre", mostrar_nombre_unico=False,
+        )
         opciones_canal = sorted(clusters["Canal"].unique())
-        canales = st.multiselect("Canal", opciones_canal, default=opciones_canal)
+        canales = filtro_desplegable("Canal", opciones_canal, "filtro_clusters_canal")
 
-    datos = clusters[clusters["Nombre_Cluster"].isin(seleccion)
-                     & clusters["Canal"].isin(canales)]
+    datos = clusters.loc[
+        clusters["Nombre_Cluster"].isin(seleccion) & clusters["Canal"].isin(canales)
+    ].set_index(["Material", "Canal"], drop=False)
 
     if datos.empty:
         st.warning("Ningun registro cumple los filtros seleccionados.")
         return
 
-    # --- Scatter PCA interactivo ------------------------------------------
-    st.subheader("Mapa de clusters en el espacio PCA")
-    st.caption("El tamano del punto es el volumen vendido. Pasa el cursor para ver el detalle.")
-    fig = px.scatter(
-        datos.dropna(subset=["pca_1", "pca_2"]),
-        x="pca_1", y="pca_2", color="Nombre_Cluster",
-        size="total_unidades", size_max=26, opacity=0.75,
-        hover_data={
-            "Descripcion": True, "Canal": True, "Marca": True,
-            "Subcategoria": True, "total_unidades": ":,.0f",
-            "cobertura_meses": ":.1f", "tendencia": ":.1f",
-            "Prioridad_Compra": True, "pca_1": False, "pca_2": False,
-        },
-    )
-    fig.update_layout(height=580, legend_title="Cluster",
-                      xaxis_title="Componente principal 1",
-                      yaxis_title="Componente principal 2")
-    st.plotly_chart(fig, width="stretch")
+    st.subheader("Mapa de clústeres")
+    col_busqueda, col_tamano = st.columns([2, 1], vertical_alignment="center")
+    busqueda = col_busqueda.text_input(
+        "Buscar por código de material o descripción", key="busqueda_clusters",
+    ).strip()
+    por_volumen = col_tamano.checkbox("Tamaño por unidades vendidas", key="volumen_clusters")
 
-    st.subheader("Clúster asignado por producto y canal")
-    st.caption("La asignación se calcula por combinación de material y canal.")
-    busqueda = st.text_input("Buscar por código de material o descripción").strip()
     tabla = datos[["Material", "Descripcion", "Canal", "Cluster", "Nombre_Cluster"]]
     if busqueda:
         coincide = tabla["Material"].astype(str).str.contains(
             busqueda, case=False, regex=False, na=False
         ) | tabla["Descripcion"].str.contains(busqueda, case=False, regex=False, na=False)
         tabla = tabla[coincide]
+
+    clave_activo = "producto_canal_activo"
+    clave_mapa = "mapa_clusters"
+    clave_tabla = "tabla_clusters"
+    clave_perfil = "perfil_cluster"
+    activo = st.session_state.get(clave_activo)
+    if activo is not None and activo not in tabla.index:
+        st.session_state.pop(clave_activo)
+        activo = None
+
+    def seleccionar_punto():
+        puntos_elegidos = st.session_state[clave_mapa]["selection"]["points"]
+        if puntos_elegidos:
+            registro = tuple(puntos_elegidos[-1]["customdata"][:2])
+            st.session_state[clave_activo] = registro
+            if registro not in tabla.index:
+                st.session_state["busqueda_clusters"] = ""
+
+    def seleccionar_fila():
+        filas_elegidas = st.session_state[clave_tabla]["selection"]["rows"]
+        st.session_state[clave_activo] = tabla.index[filas_elegidas[0]] if filas_elegidas else None
+
+    def quitar_seleccion():
+        st.session_state.pop(clave_activo, None)
+
+    colores = {
+        f"Clúster {numero}": COLORES_CLUSTER[int(numero) % len(COLORES_CLUSTER)]
+        for numero in sorted(clusters["Cluster"].unique())
+        if numero != cfg.CLUSTER_SIN_MOVIMIENTO
+    }
+    colores["Sin historial"] = "#627487"
+    coincidencias = set(tabla.index) if busqueda and not tabla.empty else None
+    fig, visibles = figura_mapa_clusters(datos, colores, por_volumen, coincidencias, activo)
+    if not visibles.empty:
+        st.caption(
+            "Cada punto es un producto en un canal y cada color identifica un grupo. "
+            "Busca un producto o selecciónalo en el mapa o en la tabla para ver su grupo."
+        )
+        st.plotly_chart(
+            fig, width="stretch", key=clave_mapa, on_select=seleccionar_punto,
+            selection_mode="points", config={"displaylogo": False},
+        )
+    else:
+        st.info("Puedes consultar los productos de esta selección en la tabla de abajo.")
+
+    if activo is not None:
+        producto = datos.loc[activo]
+        with st.container(border=True):
+            st.markdown(f"**{producto['Descripcion']} · {producto['Material']} · {producto['Canal']}**")
+            st.caption(f"Clúster {producto['Cluster']} · {producto['Nombre_Cluster']}")
+            cobertura, promedio, tendencia = st.columns(3)
+            cobertura.metric("Cobertura de ventas", f"{producto['cobertura_meses']:.1f}%")
+            promedio.metric("Promedio mensual (und)", formato_miles(producto["promedio_mensual"]))
+            tendencia.metric("Tendencia (und/mes)", f"{producto['tendencia']:+.1f}")
+            if activo not in visibles:
+                st.caption("Puedes consultar este producto en la tabla de abajo.")
+            st.button("Quitar selección", key="limpiar_producto_cluster", on_click=quitar_seleccion)
+        st.session_state[clave_perfil] = producto["Nombre_Cluster"]
+
+    st.subheader("Clúster asignado por producto y canal")
     if tabla.empty:
         st.info("No se encontraron productos con esa búsqueda.")
     else:
+        filas = [int(tabla.index.get_loc(activo))] if activo is not None else []
+        estado_tabla = st.session_state.get(clave_tabla, {"selection": {"rows": []}})
+        if estado_tabla["selection"]["rows"] != filas:
+            st.session_state[clave_tabla] = {"selection": {"rows": filas}}
         st.dataframe(
             tabla.rename(columns={"Descripcion": "Descripción", "Cluster": "ID de clúster",
                                   "Nombre_Cluster": "Clúster"}),
-            width="stretch", hide_index=True, height=400,
+            width="stretch", hide_index=True, height=400, key=clave_tabla,
+            on_select=seleccionar_fila, selection_mode="single-row",
         )
+
+    st.subheader("Distribución de registros por clúster")
+    st.caption("El gráfico cuenta cada combinación de producto y canal del catálogo.")
+    conteo = (clusters.groupby(["Cluster", "Nombre_Cluster"])
+                      .size().reset_index(name="Registros")
+                      .sort_values("Cluster"))
+    fig = px.bar(conteo, x="Registros", y="Nombre_Cluster", orientation="h",
+                 color="Nombre_Cluster", text="Registros")
+    fig.update_layout(showlegend=False, height=420, yaxis_title="", xaxis_title="Registros")
+    st.plotly_chart(fig, width="stretch")
 
     st.divider()
 
     # --- Perfil del cluster seleccionado ----------------------------------
     st.subheader("Perfil detallado de un cluster")
     elegido = st.selectbox("Selecciona un cluster",
-                           sorted(clusters["Nombre_Cluster"].unique()))
+                           sorted(clusters["Nombre_Cluster"].unique()),
+                           key=clave_perfil, on_change=quitar_seleccion)
     grupo = clusters[clusters["Nombre_Cluster"] == elegido]
 
     col1, col2, col3, col4, col5 = st.columns(5)
@@ -1183,6 +1398,8 @@ def main():
             if SUBTITULO_MARCA else ""
         )
         st.html(f'<div class="prebel-marca">Prebel{subtitulo}</div>')
+        if st.session_state.get("navegacion", "Inicio") not in NAVEGACION:
+            st.session_state["navegacion"] = "Inicio"
         pagina = st.radio(
             "Navegación",
             list(NAVEGACION),
@@ -1200,13 +1417,11 @@ def main():
         return
 
     if pagina == "Inicio":
-        pagina_inicio(clusters, perfiles, metricas)
+        pagina_inicio()
     elif pagina == "Analisis de Ventas":
         pagina_ventas(clusters)
     elif pagina == "Clusters":
-        pagina_clusters(clusters, perfiles)
-    elif pagina == "Recomendacion de Compra":
-        pagina_recomendacion(clusters)
+        pagina_clusters(clusters, perfiles, metricas)
     else:
         pagina_lanzamiento(clusters)
 

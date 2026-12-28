@@ -21,8 +21,9 @@ def construir_maestro(ventas, atributos, inicio, fin, canales):
     datos["Canal"] = datos["Nit-CHAVL"].astype(str).str.strip().map(canales)
     if datos["Canal"].isna().any():
         raise ValueError("Hay NIT sin correspondencia con un canal.")
+    marcas_catalogo = set(catalogo["Marca"].map(utils.normalizar_texto)) - {""}
     marca = datos["Marca Jerarquia de Productos-CAPTION"].map(utils.normalizar_texto)
-    datos = datos[marca.isin(["essence", "catrice"])].copy()
+    datos = datos.loc[marca.isin(marcas_catalogo)].copy()
     fuera_catalogo = ~datos["Material"].isin(catalogo["Material"])
     utils.log(
         f"Materiales SAP fuera del Excel: "
